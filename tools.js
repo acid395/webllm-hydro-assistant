@@ -410,10 +410,15 @@ export const toolImpls = {
     try {
       const g = await geocode(place);
       const n = Math.max(1, Math.min(92, Math.round(days || 30)));
+      // forecast_days=1 always adds "today" on top of past_days, so asking
+      // for past_days=n would return n+1 days total for an "n-day" request
+      // (e.g. 8 days back for "weekly"). Back off by one so today plus the
+      // past days sums to exactly n.
+      const pastDays = Math.max(0, n - 1);
       const url =
         "https://api.open-meteo.com/v1/forecast" +
         `?latitude=${g.lat}&longitude=${g.lon}` +
-        `&daily=precipitation_sum&past_days=${n}&forecast_days=1&timezone=auto`;
+        `&daily=precipitation_sum&past_days=${pastDays}&forecast_days=1&timezone=auto`;
       const data = await getJson(url);
       const times = data?.daily?.time ?? [];
       const vals = data?.daily?.precipitation_sum ?? [];
