@@ -58,7 +58,9 @@ const NATIVE_REMINDER =
   "user said them — don't substitute a specific city for a state-level question. Only state values that came " +
   'from a tool result; if a result has an "error" field, say that data source is unavailable. Describe the ' +
   "period using the tool's own result (e.g. periodDays), not the user's wording — a 30-day result is \"30 " +
-  "days\", never \"the last week\" just because that's how it was asked. If you already called a tool with " +
+  "days\", never \"the last week\" just because that's how it was asked. get_precipitation already cross-checks " +
+  "two independent sources per call and reports whether they agree — one call is definitive, don't call it " +
+  "again with a different 'days' value hoping for a different number. If you already called a tool with " +
   "these exact arguments earlier in this reply, don't call it again — answer with what you already have.)";
 
 function toolListText() {
@@ -84,7 +86,10 @@ const PROMPT_SYSTEM =
   "Rules:\n" +
   "- USGS gage/flow/temperature tools need an 8-digit siteCode. If you do not have one, call " +
   "search_stations with the state first.\n" +
-  "- For rainfall use get_precipitation. For flood watches use get_flood_alerts.\n" +
+  "- For rainfall use get_precipitation. It already cross-checks two independent sources in one call and " +
+  "reports whether they agree — one call is definitive; do not call it again with a different 'days' value " +
+  "hoping for a different number.\n" +
+  "- For flood watches use get_flood_alerts.\n" +
   "- Pass place names exactly as the user said them — don't substitute a specific city for a state-level " +
   "question (e.g. for 'rainfall in Louisiana', pass place: \"Louisiana\", not a city in it).\n" +
   '- If a tool result has an "error" key, do not retry blindly — answer that the data source is unavailable.\n' +
@@ -211,8 +216,14 @@ function summarizeResult(name, result) {
         return `${result.siteName}: ${result.value} ${result.unit} (${new Date(result.observedAt).toLocaleString()})`;
       case "geocode_place":
         return `${result.name} — ${result.lat.toFixed(3)}, ${result.lon.toFixed(3)}`;
-      case "get_precipitation":
-        return `${result.place}: ${result.totalPrecipitation.value} ${result.totalPrecipitation.unit} over ${result.periodDays} days`;
+      case "get_precipitation": {
+        const p = result.totalPrecipitation;
+        const other = result.sources?.recent && result.sources?.reanalysis
+          ? (p === result.sources.recent.total ? result.sources.reanalysis.total : result.sources.recent.total)
+          : null;
+        const cross = other ? `, reanalysis: ${other.value} ${other.unit}` : "";
+        return `${result.place}: ${p.value} ${p.unit} over ${result.periodDays} days${cross} — ${result.agreement}`;
+      }
       case "get_weather":
         return `${result.place}: ${result.temperature.value}${result.temperature.unit}, wind ${result.windSpeed.value} ${result.windSpeed.unit}`;
       case "get_flood_alerts":

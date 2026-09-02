@@ -97,8 +97,11 @@ export const toolDefs = [
     function: {
       name: "get_precipitation",
       description:
-        "Total precipitation at a place over the last N days (default 30), plus the wettest single day. " +
-        "Use this for questions about rainfall.",
+        "Total precipitation at a place over the last N days (default 30), cross-checked against two " +
+        "independent sources (a near-real-time blend and an ERA5 reanalysis) so you can see whether they " +
+        "agree, plus the wettest single day. Use this for rainfall questions. Call it ONCE per question — " +
+        "it already returns both sources' totals; calling it again with a different 'days' value does not " +
+        "make the answer more correct.",
       parameters: {
         type: "object",
         properties: {
@@ -108,7 +111,7 @@ export const toolDefs = [
               "Place name, e.g. 'Fremont, CA'. Pass it exactly as the user said it — if they named a state " +
               "('Louisiana'), pass the state name itself, don't substitute a specific city.",
           },
-          days: { type: "number", description: "Look-back window in days, 1-92. Use 7 for 'weekly', 30 for 'monthly'. Default 30." },
+          days: { type: "number", description: "Look-back window in days, 1-90. Use 7 for 'weekly', 30 for 'monthly'. Default 30." },
         },
         required: ["place"],
       },
@@ -289,6 +292,16 @@ async function geocode(place) {
     if (m) hit = await geocodeOnce(`${m[1]}, ${m[2]}`);
   }
 
+  // The opposite gap, also verified live: "Baltimore, MD" returns zero
+  // results even though the bare city name "Baltimore" succeeds for the same
+  // place (state suffixes work as a *filter* on some queries but as a
+  // dead-end on others, apparently query-dependent on the geocoder's side).
+  // Last resort: drop everything after the first comma and try just that.
+  if (!hit && place.includes(",")) {
+    const bare = place.split(",")[0].trim();
+    if (bare) hit = await geocodeOnce(bare);
+  }
+
   if (!hit) throw new Error(`could not geocode "${place}"`);
   return {
     name: [hit.name, hit.admin1, hit.country_code].filter(Boolean).join(", "),
@@ -422,44 +435,96 @@ export const toolImpls = {
   async get_precipitation({ place, days = 30 }) {
     try {
       const g = await geocode(place);
-      const n = Math.max(1, Math.min(92, Math.round(days || 30)));
-      // forecast_days=1 always adds "today" on top of past_days, so asking
-      // for past_days=n would return n+1 days total for an "n-day" request
-      // (e.g. 8 days back for "weekly"). Back off by one so today plus the
-      // past days sums to exactly n.
+      const n = Math.max(1, Math.min(90, Math.round(days || 30)));
+
+      // Source 1: "recent" — Open-Meteo's forecast endpoint, a blended
+      // near-real-time analysis. forecast_days=1 always adds "today" on top
+      // of past_days, so back off by one so today plus the past days sums
+      // to exactly n.
       const pastDays = Math.max(0, n - 1);
-      const url =
+      const recentUrl =
         "https://api.open-meteo.com/v1/forecast" +
         `?latitude=${g.lat}&longitude=${g.lon}` +
         `&daily=precipitation_sum&past_days=${pastDays}&forecast_days=1&timezone=auto`;
-      const data = await getJson(url);
-      const times = data?.daily?.time ?? [];
-      const vals = data?.daily?.precipitation_sum ?? [];
-      const unit = data?.daily_units?.precipitation_sum ?? "mm";
-      const total = vals.reduce((a, b) => a + (b ?? 0), 0);
 
-      let wi = -1,
-        wm = -Infinity;
-      vals.forEach((v, i) => {
-        if ((v ?? 0) > wm) {
-          wm = v ?? 0;
-          wi = i;
-        }
-      });
+      // Source 2: "reanalysis" — Open-Meteo's archive endpoint, backed by
+      // ERA5, a completely different model. Genuinely independent of the
+      // forecast blend above, so the two can be cross-checked against each
+      // other rather than trusting a single number.
+      const end = new Date();
+      const start = new Date(end.getTime() - (n - 1) * 86400000);
+      const iso = (d) => d.toISOString().slice(0, 10);
+      const reanalysisUrl =
+        "https://archive-api.open-meteo.com/v1/archive" +
+        `?latitude=${g.lat}&longitude=${g.lon}` +
+        `&start_date=${iso(start)}&end_date=${iso(end)}&daily=precipitation_sum&timezone=auto`;
+
+      const [recentSettled, reanalysisSettled] = await Promise.allSettled([
+        getJson(recentUrl),
+        getJson(reanalysisUrl),
+      ]);
+
+      function summarize(settled) {
+        if (settled.status !== "fulfilled") return null;
+        const data = settled.value;
+        const times = data?.daily?.time ?? [];
+        const vals = data?.daily?.precipitation_sum ?? [];
+        const unit = data?.daily_units?.precipitation_sum ?? "mm";
+        if (!times.length) return null;
+        const total = vals.reduce((a, b) => a + (b ?? 0), 0);
+        let wi = -1,
+          wm = -Infinity;
+        vals.forEach((v, i) => {
+          if ((v ?? 0) > wm) {
+            wm = v ?? 0;
+            wi = i;
+          }
+        });
+        return {
+          fromDate: times[0],
+          toDate: times[times.length - 1],
+          days: times.length,
+          total: { value: num(total.toFixed(1)), unit },
+          wettestDay: wi >= 0 ? { date: times[wi], amount: { value: num(wm.toFixed(1)), unit } } : null,
+          series: times.map((d, i) => ({ label: d, value: vals[i] ?? 0 })),
+        };
+      }
+
+      const recent = summarize(recentSettled);
+      const reanalysis = summarize(reanalysisSettled);
+      if (!recent && !reanalysis) throw new Error("both precipitation sources failed");
+
+      let agreement = "only one source responded";
+      if (recent && reanalysis) {
+        const a = recent.total.value ?? 0;
+        const b = reanalysis.total.value ?? 0;
+        const base = Math.max(a, b, 1);
+        agreement = Math.abs(a - b) / base <= 0.25 ? "sources agree" : "sources diverge — treat totals as approximate";
+      }
+
+      const primary = recent || reanalysis; // for the convenience top-level fields + chart
 
       return {
         place: g.name,
-        fromDate: times[0],
-        toDate: times[times.length - 1],
-        periodDays: times.length,
-        totalPrecipitation: { value: num(total.toFixed(1)), unit },
-        wettestDay: wi >= 0 ? { date: times[wi], amount: { value: num(wm.toFixed(1)), unit } } : null,
+        requestedDays: n,
+        periodDays: primary.days,
+        totalPrecipitation: primary.total,
+        wettestDay: primary.wettestDay,
+        agreement,
+        sources: {
+          recent: recent
+            ? { provider: "open-meteo forecast blend", total: recent.total, wettestDay: recent.wettestDay, fromDate: recent.fromDate, toDate: recent.toDate }
+            : { error: "unavailable" },
+          reanalysis: reanalysis
+            ? { provider: "open-meteo ERA5 reanalysis", total: reanalysis.total, wettestDay: reanalysis.wettestDay, fromDate: reanalysis.fromDate, toDate: reanalysis.toDate }
+            : { error: "unavailable" },
+        },
         // UI-only: stripped before this result is sent back to the model (see app.js toModelJson).
         _chart: {
           type: "bar",
           title: `Daily precipitation — ${g.name}`,
-          unit,
-          points: times.map((d, i) => ({ label: d, value: vals[i] ?? 0 })),
+          unit: primary.total.unit,
+          points: primary.series,
         },
       };
     } catch (e) {

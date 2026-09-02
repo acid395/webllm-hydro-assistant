@@ -36,13 +36,21 @@ streamgage tools additionally fall back to synthetic values.
 | `get_streamflow` | latest discharge (ft³/s) | USGS NWIS instantaneous values |
 | `get_water_temperature` | latest water temp (°C) | USGS NWIS instantaneous values |
 | `geocode_place` | place name → lat/lon/timezone | Open-Meteo geocoding |
-| `get_precipitation` | total rainfall over last N days + wettest day | Open-Meteo forecast API |
+| `get_precipitation` | total rainfall over last N days, cross-checked against two independent sources + wettest day | Open-Meteo forecast API + archive (ERA5) API |
 | `get_weather` | current temp / precip / humidity / wind | Open-Meteo forecast API |
 | `get_flood_alerts` | active flood watches/warnings for a state | NWS `api.weather.gov/alerts` |
 | `get_river_discharge_forecast` | nearest-river discharge: recent + 7-day forecast + trend | Open-Meteo Flood API (GloFAS) |
 
-To add another, add one entry to `toolDefs` and one function to `toolImpls` in
-`tools.js` — nothing else changes.
+`get_precipitation` is the one tool that queries two genuinely different models
+(a near-real-time analysis blend, and ERA5 reanalysis) in a single call and
+reports an `agreement` verdict — useful because rainfall totals from different
+providers can legitimately diverge by a lot (verified live: two Open-Meteo
+endpoints differed by ~35% for the same Baltimore window). The other tools use
+the single best free, key-free, CORS-open source available for that data; there
+isn't a second independent one to cross-check against without an API key.
+
+To add another tool, add one entry to `toolDefs` and one function to
+`toolImpls` in `tools.js` — nothing else changes.
 
 ## Requirements
 
