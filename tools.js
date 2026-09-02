@@ -103,7 +103,7 @@ export const toolDefs = [
         type: "object",
         properties: {
           place: { type: "string", description: "Place name, e.g. 'Fremont, CA'" },
-          days: { type: "number", description: "Look-back window in days, 1-92. Default 30." },
+          days: { type: "number", description: "Look-back window in days, 1-92. Use 7 for 'weekly', 30 for 'monthly'. Default 30." },
         },
         required: ["place"],
       },
@@ -186,7 +186,40 @@ const num = (v) => {
 // geocoding (Open-Meteo)                                                     //
 // --------------------------------------------------------------------------- //
 
+// Open-Meteo's geocoder ranks by population/relevance, not by "is this the
+// obvious US state" — a query for a bare state name can lose to an obscure
+// same-named village elsewhere (e.g. "Louisiana" matching a hamlet in El
+// Salvador before the US state). For the common "rainfall/weather in <state>"
+// phrasing, resolve against a fixed table first so it's both correct and
+// skips a network round trip.
+const US_STATE_CENTROIDS = {
+  alabama: [32.318, -86.902], alaska: [63.588, -154.493], arizona: [34.049, -111.094],
+  arkansas: [34.9697, -92.3731], california: [36.7783, -119.4179], colorado: [39.5501, -105.7821],
+  connecticut: [41.6032, -73.0877], delaware: [38.9108, -75.5277], florida: [27.6648, -81.5158],
+  georgia: [32.1656, -82.9001], hawaii: [19.8968, -155.5828], idaho: [44.0682, -114.742],
+  illinois: [40.6331, -89.3985], indiana: [40.2672, -86.1349], iowa: [41.878, -93.0977],
+  kansas: [39.0119, -98.4842], kentucky: [37.8393, -84.27], louisiana: [30.9843, -91.9623],
+  maine: [45.2538, -69.4455], maryland: [39.0458, -76.6413], massachusetts: [42.4072, -71.3824],
+  michigan: [44.3148, -85.6024], minnesota: [46.7296, -94.6859], mississippi: [32.3547, -89.3985],
+  missouri: [37.9643, -91.8318], montana: [46.8797, -110.3626], nebraska: [41.4925, -99.9018],
+  nevada: [38.8026, -116.4194], "new hampshire": [43.1939, -71.5724], "new jersey": [40.0583, -74.4057],
+  "new mexico": [34.5199, -105.8701], "new york": [43.2994, -74.2179], "north carolina": [35.7596, -79.0193],
+  "north dakota": [47.5515, -101.002], ohio: [40.4173, -82.9071], oklahoma: [35.0078, -97.0929],
+  oregon: [43.8041, -120.5542], pennsylvania: [41.2033, -77.1945], "rhode island": [41.5801, -71.4774],
+  "south carolina": [33.8361, -81.1637], "south dakota": [43.9695, -99.9018], tennessee: [35.5175, -86.5804],
+  texas: [31.9686, -99.9018], utah: [39.321, -111.0937], vermont: [44.5588, -72.5778],
+  virginia: [37.4316, -78.6569], washington: [47.7511, -120.7401], "west virginia": [38.5976, -80.4549],
+  wisconsin: [43.7844, -88.7879], wyoming: [43.076, -107.2903], "district of columbia": [38.9072, -77.0369],
+};
+
 async function geocode(place) {
+  // Strip a trailing ", XX" / ", USA" and see if what's left is a bare state name.
+  const firstSegment = String(place || "").split(",")[0].trim().toLowerCase();
+  if (US_STATE_CENTROIDS[firstSegment]) {
+    const [lat, lon] = US_STATE_CENTROIDS[firstSegment];
+    return { name: `${firstSegment.replace(/\b\w/g, (c) => c.toUpperCase())}, US`, lat, lon, timezone: "auto" };
+  }
+
   const url =
     "https://geocoding-api.open-meteo.com/v1/search" +
     `?name=${encodeURIComponent(place)}&count=1&language=en&format=json`;

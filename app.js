@@ -54,7 +54,8 @@ const NATIVE_SYSTEM =
   "For USGS gage/flow/temperature tools you need an 8-digit site code — if you do not have one, call " +
   "search_stations with the US state first. For rainfall use get_precipitation; for flood watches use " +
   "get_flood_alerts. If a tool returns an 'error' field, tell the user that data source is unavailable " +
-  "rather than guessing. After tools return, answer in one or two plain sentences with the value, unit, and time.";
+  "rather than guessing. Never state a number that did not come from a tool result. After tools return, " +
+  "answer in one or two plain sentences with the value, unit, and time.";
 
 function toolListText() {
   return toolDefs
@@ -81,6 +82,7 @@ const PROMPT_SYSTEM =
   "search_stations with the state first.\n" +
   "- For rainfall use get_precipitation. For flood watches use get_flood_alerts.\n" +
   '- If a tool result has an "error" key, do not retry blindly — answer that the data source is unavailable.\n' +
+  "- Never state a number that did not come from a tool result.\n" +
   '- Once you have the answer, reply with {"tool":"final","answer":"..."} stating the value, unit, and time.';
 
 function resetHistory() {
@@ -124,7 +126,19 @@ function setPendingLabel(bubble, text) {
 function finalizeBubble(bubble, text) {
   bubble.classList.remove("pending");
   bubble.textContent = text;
+  // The bubble was created (and placed right after the user's message) before
+  // any tool cards existed. Move it to the end now so the reply reads after
+  // the evidence that produced it, instead of floating above it.
+  logEl.appendChild(bubble);
+  logEl.scrollTop = logEl.scrollHeight;
 }
+
+// Key for spotting when the model repeats the exact same tool call again —
+// small models sometimes retry a failed call with cosmetic tweaks (a typo'd
+// respelling, an invented extra argument) instead of trying something
+// different. We only refuse the *identical* call a second time so we don't
+// block legitimate retries with new arguments.
+const callKey = (name, args) => `${name}:${JSON.stringify(args)}`;
 
 // A compact card for a finished tool call: one plain-English summary line, a
 // chart when the tool returned one, and the raw JSON tucked behind a toggle
@@ -261,6 +275,7 @@ async function runTurnNative(bubble) {
     max_tokens: MAX_TOKENS,
   });
   let msg = reply.choices[0].message;
+  const failedCalls = new Set();
 
   for (let hop = 0; hop < 6 && msg.tool_calls?.length; hop++) {
     history.push(msg);
@@ -270,9 +285,23 @@ async function runTurnNative(bubble) {
       try {
         args = JSON.parse(call.function.arguments || "{}");
       } catch {}
+      const key = callKey(name, args);
+
+      if (failedCalls.has(key)) {
+        history.push({
+          role: "tool",
+          tool_call_id: call.id,
+          content: JSON.stringify({
+            error: "already tried this exact call and it failed — do not repeat it verbatim; try different arguments or tell the user the data isn't available",
+          }),
+        });
+        continue;
+      }
+
       setPendingLabel(bubble, `${TOOL_LABEL[name] || name}…`);
       const result = await runTool(name, args);
       renderToolCard(name, args, result);
+      if (result?.error) failedCalls.add(key);
       history.push({ role: "tool", tool_call_id: call.id, content: toModelJson(result) });
     }
     reply = await engine.chat.completions.create({
@@ -291,6 +320,7 @@ async function runTurnNative(bubble) {
 
 // Prompt path: the model replies with a JSON action object each turn.
 async function runTurnPrompt(bubble) {
+  const failedCalls = new Set();
   for (let hop = 0; hop < 7; hop++) {
     const reply = await engine.chat.completions.create({
       messages: history,
@@ -310,11 +340,24 @@ async function runTurnPrompt(bubble) {
 
     const name = action.tool;
     const args = action.arguments ?? action.args ?? {};
+    const key = callKey(name, args);
     history.push({ role: "assistant", content: JSON.stringify(action) });
-    setPendingLabel(bubble, `${TOOL_LABEL[name] || name}…`);
 
+    if (failedCalls.has(key)) {
+      history.push({
+        role: "user",
+        content:
+          "That exact call already failed — do not repeat it verbatim. Try different arguments (e.g. a " +
+          'different spelling or the two-letter state code), or reply {"tool":"final","answer":"..."} telling ' +
+          "the user the data isn't available.",
+      });
+      continue;
+    }
+
+    setPendingLabel(bubble, `${TOOL_LABEL[name] || name}…`);
     const result = await runTool(name, args);
     renderToolCard(name, args, result);
+    if (result?.error) failedCalls.add(key);
     history.push({
       role: "user",
       content:
