@@ -177,7 +177,11 @@ async function getText(url, { timeout = 10000 } = {}) {
   }
 }
 
+// Number(null) === 0 in JS — without the explicit check, a genuinely missing
+// API value (both USGS and Open-Meteo return JSON null for data gaps) would
+// silently become a fabricated 0 reading instead of staying "no data".
 const num = (v) => {
+  if (v === null || v === undefined) return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 };

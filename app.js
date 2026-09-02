@@ -48,14 +48,14 @@ let history = [];
 
 // --- system prompts -------------------------------------------------------------
 
-const NATIVE_SYSTEM =
-  "You are a hydrology assistant. Use the tools to answer questions about rivers, water levels, " +
-  "streamflow, water temperature, rainfall, current weather, flood alerts, and river forecasts. " +
-  "For USGS gage/flow/temperature tools you need an 8-digit site code — if you do not have one, call " +
-  "search_stations with the US state first. For rainfall use get_precipitation; for flood watches use " +
-  "get_flood_alerts. If a tool returns an 'error' field, tell the user that data source is unavailable " +
-  "rather than guessing. Never state a number that did not come from a tool result. After tools return, " +
-  "answer in one or two plain sentences with the value, unit, and time.";
+// WebLLM's Hermes native function-calling template synthesizes its own system
+// prompt whenever `tools` is passed and throws if we also supply one ("cannot
+// specify customized system prompt"). So native mode gets no system message at
+// all — the tool *descriptions* in tools.js already carry most of the behavior
+// guidance — and this short line is appended to each user turn instead.
+const NATIVE_REMINDER =
+  "(Use a tool for any water/weather data rather than answering from memory. Only state values that came " +
+  'from a tool result; if a result has an "error" field, say that data source is unavailable.)';
 
 function toolListText() {
   return toolDefs
@@ -86,7 +86,8 @@ const PROMPT_SYSTEM =
   '- Once you have the answer, reply with {"tool":"final","answer":"..."} stating the value, unit, and time.';
 
 function resetHistory() {
-  history = [{ role: "system", content: toolMode === "native" ? NATIVE_SYSTEM : PROMPT_SYSTEM }];
+  // Native mode: no system message — see the NATIVE_REMINDER comment above.
+  history = toolMode === "native" ? [] : [{ role: "system", content: PROMPT_SYSTEM }];
 }
 
 // --- chat bubbles ---------------------------------------------------------------
@@ -254,8 +255,9 @@ $("composer").addEventListener("submit", async (ev) => {
   const text = $("input").value.trim();
   if (!text || !engine) return;
   $("input").value = "";
-  addBubble("user", text);
-  history.push({ role: "user", content: text });
+  addBubble("user", text); // shown to the user verbatim, without the reminder below
+  const modelText = toolMode === "native" ? `${text}\n\n${NATIVE_REMINDER}` : text;
+  history.push({ role: "user", content: modelText });
 
   const bubble = addPendingBubble();
   try {

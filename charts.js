@@ -18,9 +18,17 @@ function fmtNum(v) {
   return Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : Math.round(v * 10) / 10;
 }
 
+// The API dates are plain "YYYY-MM-DD" calendar dates with no time-of-day
+// meaning. `new Date("YYYY-MM-DD")` parses that as UTC midnight, and
+// formatting it in a viewer's *local* timezone can then roll it back a
+// calendar day for anyone west of UTC (all of the Americas). Parse the
+// components and build the Date with the local-time constructor instead, so
+// the label always matches the date the API actually reported.
 function shortDate(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso).slice(5, 10);
+  const s = String(iso);
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(s);
+  if (Number.isNaN(d.getTime())) return s.slice(5, 10);
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
@@ -173,7 +181,9 @@ export function lineChart({ title, unit, points, width = 520, height = 96 }) {
 
   const first = points[0],
     last = points[points.length - 1];
-  if (first) {
+  // Skip the "today" label when there's only one point — it would sit on
+  // top of the end label below instead of at a separate start position.
+  if (first && points.length > 1) {
     const l1 = svgEl("text", { x: x(0), y: y(first.value) - 10, class: "chart-label", "text-anchor": "start" });
     l1.textContent = `today ${fmtNum(first.value)}`;
     root.appendChild(l1);
