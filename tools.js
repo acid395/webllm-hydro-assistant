@@ -3,9 +3,9 @@
 // real public APIs that work from a browser with no API key:
 //
 //   USGS Water Services   waterservices.usgs.gov   streamgage data + site search
-//   Open-Meteo            open-meteo.com            precipitation, weather, geocoding
+//   Open-Meteo            open-meteo.com           precipitation, weather, geocoding
+//   Open-Meteo Flood      flood-api.open-meteo.com GloFAS river discharge + forecast
 //   NWS / weather.gov     api.weather.gov          active flood alerts
-//   NOAA NWPS             api.water.noaa.gov       river stage observations + forecast
 //
 // Every implementation is wrapped so a network/CORS failure returns
 // { error: "..." } instead of throwing, and the USGS streamgage calls fall back
@@ -136,14 +136,14 @@ export const toolDefs = [
   {
     type: "function",
     function: {
-      name: "get_river_forecast",
+      name: "get_river_discharge_forecast",
       description:
-        "Observed and forecast river stage/flow from NOAA's National Water Prediction Service for a gauge id " +
-        "(NWS location id, e.g. GNVW2, or a USGS site code). Best effort — not every gauge is covered.",
+        "Modeled river discharge (m³/s) for the river nearest a place: recent values, a 7-day forecast, " +
+        "and the trend. Global coverage (GloFAS). Use for 'is the river rising / will it flood' questions.",
       parameters: {
         type: "object",
-        properties: { gaugeId: { type: "string", description: "NWS location id or USGS site code" } },
-        required: ["gaugeId"],
+        properties: { place: { type: "string", description: "Place name near the river, e.g. 'St. Louis, MO'" } },
+        required: ["place"],
       },
     },
   },
@@ -405,34 +405,35 @@ export const toolImpls = {
     }
   },
 
-  async get_river_forecast({ gaugeId }) {
-    const id = String(gaugeId || "").trim();
-    if (!id) return { error: "need an NWS location id or USGS site code" };
+  async get_river_discharge_forecast({ place }) {
     try {
-      const base = `https://api.water.noaa.gov/nwps/v1/gauges/${encodeURIComponent(id)}`;
-      const meta = await getJson(base);
-      const sf = await getJson(`${base}/stageflow`);
+      const g = await geocode(place);
+      const url =
+        "https://flood-api.open-meteo.com/v1/flood" +
+        `?latitude=${g.lat}&longitude=${g.lon}` +
+        "&daily=river_discharge&past_days=7&forecast_days=7";
+      const data = await getJson(url);
+      const times = data?.daily?.time ?? [];
+      const vals = data?.daily?.river_discharge ?? [];
+      const unit = data?.daily_units?.river_discharge ?? "m3/s";
+      if (!times.length) throw new Error("no discharge data for this location");
 
-      const obs = sf?.observed?.data ?? [];
-      const fct = sf?.forecast?.data ?? [];
-      const last = obs[obs.length - 1];
-      let peak = null;
-      for (const d of fct) if (!peak || num(d.primary) > num(peak.primary)) peak = d;
+      // past_days=7 -> index 6 is "today"; the rest is forecast.
+      const todayIdx = Math.min(6, times.length - 1);
+      const latest = { date: times[todayIdx], value: num(vals[todayIdx]) };
+      const forecast = times
+        .slice(todayIdx + 1)
+        .map((d, i) => ({ date: d, value: num(vals[todayIdx + 1 + i]) }));
+      const end = forecast.length ? forecast[forecast.length - 1].value : latest.value;
+      const change = latest.value ? (end - latest.value) / latest.value : 0;
+      const trend = change > 0.1 ? "rising" : change < -0.1 ? "falling" : "steady";
 
-      return {
-        gaugeId: id,
-        name: meta?.name ?? null,
-        river: meta?.reach?.name ?? meta?.river ?? null,
-        floodStage: num(meta?.flood?.stages?.major ?? meta?.flood?.stage) ,
-        latestObserved: last
-          ? { value: num(last.primary), unit: sf?.observed?.primaryUnits ?? "", at: last.validTime }
-          : null,
-        forecastPeak: peak
-          ? { value: num(peak.primary), unit: sf?.forecast?.primaryUnits ?? "", at: peak.validTime }
-          : null,
-      };
+      let peak = latest;
+      for (const f of forecast) if (num(f.value) > num(peak.value)) peak = f;
+
+      return { place: g.name, unit, latest, trend, forecastPeak: peak, forecast };
     } catch (e) {
-      return { error: `NWPS lookup failed: ${e.message}` };
+      return { error: e.message };
     }
   },
 };

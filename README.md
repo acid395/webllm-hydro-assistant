@@ -38,7 +38,7 @@ streamgage tools additionally fall back to synthetic values.
 | `get_precipitation` | total rainfall over last N days + wettest day | Open-Meteo forecast API |
 | `get_weather` | current temp / precip / humidity / wind | Open-Meteo forecast API |
 | `get_flood_alerts` | active flood watches/warnings for a state | NWS `api.weather.gov/alerts` |
-| `get_river_forecast` | observed + forecast river stage (best effort) | NOAA NWPS `api.water.noaa.gov` |
+| `get_river_discharge_forecast` | nearest-river discharge: recent + 7-day forecast + trend | Open-Meteo Flood API (GloFAS) |
 
 To add another, add one entry to `toolDefs` and one function to `toolImpls` in
 `tools.js` — nothing else changes.
@@ -77,6 +77,7 @@ the download, and ask something like:
 - `How much water is flowing in the Mississippi at St. Louis right now?`
 - `How much rain has Fremont, CA had in the last 30 days?`
 - `Are there any flood warnings in TX right now?`
+- `Is the river at St. Louis, MO rising or falling this week?`
 - `What's the weather in Sutton, WV?`
 
 The dark boxes in the log show the exact tool call and the raw result, so you can
