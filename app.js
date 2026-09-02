@@ -54,8 +54,11 @@ let history = [];
 // all — the tool *descriptions* in tools.js already carry most of the behavior
 // guidance — and this short line is appended to each user turn instead.
 const NATIVE_REMINDER =
-  "(Use a tool for any water/weather data rather than answering from memory. Only state values that came " +
-  'from a tool result; if a result has an "error" field, say that data source is unavailable.)';
+  "(Use a tool for any water/weather data rather than answering from memory. Pass place names exactly as the " +
+  "user said them — don't substitute a specific city for a state-level question. Only state values that came " +
+  'from a tool result; if a result has an "error" field, say that data source is unavailable. If you already ' +
+  "called a tool with these exact arguments earlier in this reply, don't call it again — answer with what you " +
+  "already have.)";
 
 function toolListText() {
   return toolDefs
@@ -81,8 +84,11 @@ const PROMPT_SYSTEM =
   "- USGS gage/flow/temperature tools need an 8-digit siteCode. If you do not have one, call " +
   "search_stations with the state first.\n" +
   "- For rainfall use get_precipitation. For flood watches use get_flood_alerts.\n" +
+  "- Pass place names exactly as the user said them — don't substitute a specific city for a state-level " +
+  "question (e.g. for 'rainfall in Louisiana', pass place: \"Louisiana\", not a city in it).\n" +
   '- If a tool result has an "error" key, do not retry blindly — answer that the data source is unavailable.\n' +
   "- Never state a number that did not come from a tool result.\n" +
+  "- Never call a tool with the exact same name and arguments you already called this turn — use that result.\n" +
   '- Once you have the answer, reply with {"tool":"final","answer":"..."} stating the value, unit, and time.';
 
 function resetHistory() {
@@ -136,10 +142,19 @@ function finalizeBubble(bubble, text) {
 
 // Key for spotting when the model repeats the exact same tool call again —
 // small models sometimes retry a failed call with cosmetic tweaks (a typo'd
-// respelling, an invented extra argument) instead of trying something
-// different. We only refuse the *identical* call a second time so we don't
-// block legitimate retries with new arguments.
+// respelling, an invented extra argument), or just call an already-answered
+// tool again instead of finalizing. We only refuse the *identical* call a
+// second time so we don't block legitimate retries with new arguments.
 const callKey = (name, args) => `${name}:${JSON.stringify(args)}`;
+
+// Message fed back in place of actually re-running a duplicate call.
+function duplicateCallNote(hadError) {
+  return hadError
+    ? "already tried this exact call and it failed — do not repeat it verbatim; try different arguments or " +
+        "tell the user the data isn't available"
+    : "already called this exact tool with these exact arguments — the result is already above; do not call " +
+        'it again, answer the user now (or in JSON mode, reply {"tool":"final","answer":"..."})';
+}
 
 // A compact card for a finished tool call: one plain-English summary line, a
 // chart when the tool returned one, and the raw JSON tucked behind a toggle
@@ -158,7 +173,15 @@ function renderToolCard(name, args, result) {
   card.appendChild(summary);
 
   const chart = result?._chart ? renderChart(result._chart) : null;
-  if (chart) card.appendChild(chart);
+  if (chart) {
+    // Belt-and-suspenders: the chart itself is edge-safe now, but wrap it in
+    // its own horizontal scroller too, so a narrow viewport scrolls instead
+    // of squeezing/clipping the chart no matter what.
+    const wrap = document.createElement("div");
+    wrap.className = "chart-wrap";
+    wrap.appendChild(chart);
+    card.appendChild(wrap);
+  }
 
   const details = document.createElement("details");
   const detailsSummary = document.createElement("summary");
@@ -277,7 +300,7 @@ async function runTurnNative(bubble) {
     max_tokens: MAX_TOKENS,
   });
   let msg = reply.choices[0].message;
-  const failedCalls = new Set();
+  const calledKeys = new Map(); // key -> { hadError }
 
   for (let hop = 0; hop < 6 && msg.tool_calls?.length; hop++) {
     history.push(msg);
@@ -289,13 +312,11 @@ async function runTurnNative(bubble) {
       } catch {}
       const key = callKey(name, args);
 
-      if (failedCalls.has(key)) {
+      if (calledKeys.has(key)) {
         history.push({
           role: "tool",
           tool_call_id: call.id,
-          content: JSON.stringify({
-            error: "already tried this exact call and it failed — do not repeat it verbatim; try different arguments or tell the user the data isn't available",
-          }),
+          content: JSON.stringify({ note: duplicateCallNote(calledKeys.get(key).hadError) }),
         });
         continue;
       }
@@ -303,7 +324,7 @@ async function runTurnNative(bubble) {
       setPendingLabel(bubble, `${TOOL_LABEL[name] || name}…`);
       const result = await runTool(name, args);
       renderToolCard(name, args, result);
-      if (result?.error) failedCalls.add(key);
+      calledKeys.set(key, { hadError: !!result?.error });
       history.push({ role: "tool", tool_call_id: call.id, content: toModelJson(result) });
     }
     reply = await engine.chat.completions.create({
@@ -322,7 +343,7 @@ async function runTurnNative(bubble) {
 
 // Prompt path: the model replies with a JSON action object each turn.
 async function runTurnPrompt(bubble) {
-  const failedCalls = new Set();
+  const calledKeys = new Map(); // key -> { hadError }
   for (let hop = 0; hop < 7; hop++) {
     const reply = await engine.chat.completions.create({
       messages: history,
@@ -345,21 +366,15 @@ async function runTurnPrompt(bubble) {
     const key = callKey(name, args);
     history.push({ role: "assistant", content: JSON.stringify(action) });
 
-    if (failedCalls.has(key)) {
-      history.push({
-        role: "user",
-        content:
-          "That exact call already failed — do not repeat it verbatim. Try different arguments (e.g. a " +
-          'different spelling or the two-letter state code), or reply {"tool":"final","answer":"..."} telling ' +
-          "the user the data isn't available.",
-      });
+    if (calledKeys.has(key)) {
+      history.push({ role: "user", content: duplicateCallNote(calledKeys.get(key).hadError) });
       continue;
     }
 
     setPendingLabel(bubble, `${TOOL_LABEL[name] || name}…`);
     const result = await runTool(name, args);
     renderToolCard(name, args, result);
-    if (result?.error) failedCalls.add(key);
+    calledKeys.set(key, { hadError: !!result?.error });
     history.push({
       role: "user",
       content:

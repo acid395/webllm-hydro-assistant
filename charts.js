@@ -32,6 +32,17 @@ function shortDate(iso) {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+// SVG clips anything outside its viewBox by default. A center-anchored label
+// near either edge (e.g. the first date tick on a 30-point chart, where the
+// slot is only ~17px wide) can start a few pixels before x=0 and get its
+// left edge sliced off. Switch to a left/right anchor pinned a few px inside
+// the edge once the label's center gets close to it.
+function edgeAnchor(cx, totalWidth, margin = 4) {
+  if (cx < totalWidth * 0.12) return { x: margin, anchor: "start" };
+  if (cx > totalWidth * 0.88) return { x: totalWidth - margin, anchor: "end" };
+  return { x: cx, anchor: "middle" };
+}
+
 // A top-rounded, square-baseline bar path (per the mark spec: 4px rounded
 // data-end, square at the baseline).
 function barPath(x, y, w, h, r) {
@@ -92,7 +103,8 @@ export function barChart({ title, unit, points, width = 520, height = 96 }) {
     root.appendChild(bar);
 
     if (i === maxIdx && p.value > 0) {
-      const lbl = svgEl("text", { x: x + barW / 2, y: y - 5, class: "chart-label", "text-anchor": "middle" });
+      const { x: lx, anchor } = edgeAnchor(x + barW / 2, width);
+      const lbl = svgEl("text", { x: lx, y: y - 5, class: "chart-label", "text-anchor": anchor });
       lbl.textContent = `${fmtNum(p.value)}`;
       root.appendChild(lbl);
     }
@@ -109,17 +121,14 @@ export function barChart({ title, unit, points, width = 520, height = 96 }) {
   const first = points[0],
     last = points[points.length - 1];
   if (first) {
-    const t1 = svgEl("text", { x: slot / 2, y: height - 2, class: "chart-tick", "text-anchor": "middle" });
+    const { x: lx, anchor } = edgeAnchor(slot / 2, width);
+    const t1 = svgEl("text", { x: lx, y: height - 2, class: "chart-tick", "text-anchor": anchor });
     t1.textContent = shortDate(first.label);
     root.appendChild(t1);
   }
   if (last && last !== first) {
-    const t2 = svgEl("text", {
-      x: (points.length - 1) * slot + slot / 2,
-      y: height - 2,
-      class: "chart-tick",
-      "text-anchor": "middle",
-    });
+    const { x: lx, anchor } = edgeAnchor((points.length - 1) * slot + slot / 2, width);
+    const t2 = svgEl("text", { x: lx, y: height - 2, class: "chart-tick", "text-anchor": anchor });
     t2.textContent = shortDate(last.label);
     root.appendChild(t2);
   }

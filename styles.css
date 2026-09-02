@@ -129,7 +129,8 @@ button:disabled { opacity: .5; cursor: default; }
   word-break: break-word;
 }
 
-.chart { display: block; width: 100%; height: auto; margin-top: 6px; }
+.chart-wrap { overflow-x: auto; margin-top: 6px; }
+.chart { display: block; width: 100%; min-width: 420px; height: auto; }
 .chart-axis, .chart-bar, .chart-line, .chart-dot, .chart-dot-ring, .chart-label, .chart-tick, .chart-hit {
   vector-effect: non-scaling-stroke;
 }

@@ -102,7 +102,12 @@ export const toolDefs = [
       parameters: {
         type: "object",
         properties: {
-          place: { type: "string", description: "Place name, e.g. 'Fremont, CA'" },
+          place: {
+            type: "string",
+            description:
+              "Place name, e.g. 'Fremont, CA'. Pass it exactly as the user said it — if they named a state " +
+              "('Louisiana'), pass the state name itself, don't substitute a specific city.",
+          },
           days: { type: "number", description: "Look-back window in days, 1-92. Use 7 for 'weekly', 30 for 'monthly'. Default 30." },
         },
         required: ["place"],
@@ -116,7 +121,12 @@ export const toolDefs = [
       description: "Current conditions at a place: temperature, precipitation rate, humidity, wind speed.",
       parameters: {
         type: "object",
-        properties: { place: { type: "string", description: "Place name" } },
+        properties: {
+          place: {
+            type: "string",
+            description: "Place name, passed through as the user said it — a state name if that's what they gave.",
+          },
+        },
         required: ["place"],
       },
     },
