@@ -60,25 +60,31 @@ see what the model decided to do.
 
 ## How the tool-calling loop works
 
-1. The user message is added to `history`.
-2. `engine.chat.completions.create({ messages, tools, tool_choice: "auto" })` —
-   the model may return `tool_calls` instead of text.
-3. For each tool call, `app.js` runs the matching function in `tools.js` and
-   appends a `role: "tool"` message with the JSON result.
-4. The model is called again; it either calls another tool (up to 4 hops) or
-   returns the final answer.
+There are two paths, picked from the chosen model:
 
-To add a capability, add one entry to `toolDefs` and one function to `toolImpls`
-in `tools.js` — nothing else changes.
+**Native** (`Hermes-*` only — current WebLLM restricts the `tools` parameter to
+these): `engine.chat.completions.create({ messages, tools, tool_choice: "auto" })`
+returns `message.tool_calls`; the app runs each and appends a `role: "tool"`
+result, then calls again (up to 4 hops).
+
+**Prompt** (`Qwen2.5-*`, `Llama-3.2-*`): the tool specs go in the system prompt
+and the model is asked to reply with one JSON object per turn —
+`{"tool":"get_gage_height","arguments":{"siteCode":"01646500"}}` to call a tool,
+`{"tool":"final","answer":"..."}` to answer. The app parses it, runs the tool,
+feeds the result back as a `TOOL_RESULT` message, and loops (up to 5 hops).
+
+Either way, to add a capability you add one entry to `toolDefs` and one function
+to `toolImpls` in `tools.js` — nothing else changes.
 
 ## Model notes
 
-| Model | Size | Tool-calling reliability |
-|-------|------|--------------------------|
-| `Qwen2.5-1.5B-Instruct` | ~1.1 GB | OK on this small tool set; occasional bad args |
-| `Qwen2.5-3B-Instruct` | ~2 GB | Good |
-| `Llama-3.2-3B-Instruct` | ~2 GB | Good |
-| `Hermes-2-Pro-Llama-3-8B` | ~5 GB | Best, slowest to load |
+| Model | Size | Tool mode | Notes |
+|-------|------|-----------|-------|
+| `Qwen2.5-1.5B-Instruct` | ~1.1 GB | prompt | Fastest; occasional bad args on this flat tool set |
+| `Qwen2.5-3B-Instruct` | ~2 GB | prompt | More reliable |
+| `Llama-3.2-3B-Instruct` | ~2 GB | prompt | Similar |
+| `Hermes-2-Pro-Llama-3-8B` | ~5 GB | native | Best structured tool calls, slow to load |
+| `Hermes-3-Llama-3.1-8B` | ~5 GB | native | Same |
 
 Small in-browser models degrade quickly as the number of tools and the nesting of
 arguments grow. Keep the tool surface flat and small.
