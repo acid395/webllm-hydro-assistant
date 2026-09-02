@@ -261,6 +261,13 @@ function fuzzyStateMatch(text) {
 
 const titleCase = (s) => s.replace(/\b\w/g, (c) => c.toUpperCase());
 
+async function geocodeOnce(q) {
+  const url =
+    "https://geocoding-api.open-meteo.com/v1/search" + `?name=${encodeURIComponent(q)}&count=1&language=en&format=json`;
+  const data = await getJson(url);
+  return data?.results?.[0] ?? null;
+}
+
 async function geocode(place) {
   // Strip a trailing ", XX" / ", USA" and see if what's left is a (possibly
   // misspelled) bare state name.
@@ -271,11 +278,17 @@ async function geocode(place) {
     return { name: `${titleCase(stateMatch)}, US`, lat, lon, timezone: "auto" };
   }
 
-  const url =
-    "https://geocoding-api.open-meteo.com/v1/search" +
-    `?name=${encodeURIComponent(place)}&count=1&language=en&format=json`;
-  const data = await getJson(url);
-  const hit = data?.results?.[0];
+  let hit = await geocodeOnce(place);
+
+  // Verified live: the geocoder returns zero results for "City ST" with no
+  // comma (e.g. "fremont ca") even though "City, ST" succeeds for the exact
+  // same place. If there's no comma and the query ends in a short trailing
+  // word (a state name or abbreviation), retry once with a comma inserted.
+  if (!hit && !place.includes(",")) {
+    const m = /^(.+)\s+([A-Za-z]{2,})$/.exec(place.trim());
+    if (m) hit = await geocodeOnce(`${m[1]}, ${m[2]}`);
+  }
+
   if (!hit) throw new Error(`could not geocode "${place}"`);
   return {
     name: [hit.name, hit.admin1, hit.country_code].filter(Boolean).join(", "),

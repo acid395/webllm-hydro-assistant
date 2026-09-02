@@ -56,9 +56,10 @@ let history = [];
 const NATIVE_REMINDER =
   "(Use a tool for any water/weather data rather than answering from memory. Pass place names exactly as the " +
   "user said them — don't substitute a specific city for a state-level question. Only state values that came " +
-  'from a tool result; if a result has an "error" field, say that data source is unavailable. If you already ' +
-  "called a tool with these exact arguments earlier in this reply, don't call it again — answer with what you " +
-  "already have.)";
+  'from a tool result; if a result has an "error" field, say that data source is unavailable. Describe the ' +
+  "period using the tool's own result (e.g. periodDays), not the user's wording — a 30-day result is \"30 " +
+  "days\", never \"the last week\" just because that's how it was asked. If you already called a tool with " +
+  "these exact arguments earlier in this reply, don't call it again — answer with what you already have.)";
 
 function toolListText() {
   return toolDefs
@@ -88,6 +89,8 @@ const PROMPT_SYSTEM =
   "question (e.g. for 'rainfall in Louisiana', pass place: \"Louisiana\", not a city in it).\n" +
   '- If a tool result has an "error" key, do not retry blindly — answer that the data source is unavailable.\n' +
   "- Never state a number that did not come from a tool result.\n" +
+  "- Describe the period using the tool's own result (e.g. its periodDays, or its fromDate-toDate), never the " +
+  "user's wording — if they said 'weekly' but the tool covered 30 days, say 30 days, not 'the last week'.\n" +
   "- Never call a tool with the exact same name and arguments you already called this turn — use that result.\n" +
   '- Once you have the answer, reply with {"tool":"final","answer":"..."} stating the value, unit, and time.';
 
