@@ -2,9 +2,9 @@
 
 A minimal, build-free web app that runs a large language model **entirely in your
 browser** ([WebLLM](https://github.com/mlc-ai/web-llm) + WebGPU) and gives it
-**tool calling** over public [USGS Water Services](https://waterservices.usgs.gov/)
-data. Ask a plain-English question about a river; the model picks a tool, the app
-runs it, and the model answers with the number.
+**tool calling** over several public, key-free water and weather APIs. Ask a
+plain-English question about a river, rainfall, or a flood watch; the model picks
+a tool, the app runs it, and the model answers with the number.
 
 This is a starting point for the larger idea of a browser agent for
 **hydroinformatics on `.gov` sites** — see [Notes on the `.gov` goal](#notes-on-the-gov-goal).
@@ -15,12 +15,33 @@ This is a starting point for the larger idea of a browser agent for
 |------|---------|
 | `index.html` | UI: model picker, load button, chat log |
 | `app.js` | Loads the WebLLM engine, runs the user → tool → answer loop |
-| `tools.js` | Tool schemas + implementations (real USGS API calls, synthetic fallback) |
+| `tools.js` | Tool schemas + implementations (real API calls, graceful fallbacks) |
 | `styles.css` | Styling |
 
 No bundler, no `npm install`. WebLLM is loaded from a CDN (`esm.run`); model
 weights are downloaded from the MLC/HuggingFace CDN on first use and cached in the
 browser.
+
+## Tools / data sources
+
+All key-free and callable from the browser. If a call fails (offline, CORS, an
+outage) the tool returns `{ "error": ... }` and the model says so; the USGS
+streamgage tools additionally fall back to synthetic values.
+
+| Tool | Data | Source |
+|------|------|--------|
+| `search_stations` | USGS streamgages in a state, filter by river/place name | `waterservices.usgs.gov/nwis/site` |
+| `get_gage_height` | latest gage height (ft) | USGS NWIS instantaneous values |
+| `get_streamflow` | latest discharge (ft³/s) | USGS NWIS instantaneous values |
+| `get_water_temperature` | latest water temp (°C) | USGS NWIS instantaneous values |
+| `geocode_place` | place name → lat/lon/timezone | Open-Meteo geocoding |
+| `get_precipitation` | total rainfall over last N days + wettest day | Open-Meteo forecast API |
+| `get_weather` | current temp / precip / humidity / wind | Open-Meteo forecast API |
+| `get_flood_alerts` | active flood watches/warnings for a state | NWS `api.weather.gov/alerts` |
+| `get_river_forecast` | observed + forecast river stage (best effort) | NOAA NWPS `api.water.noaa.gov` |
+
+To add another, add one entry to `toolDefs` and one function to `toolImpls` in
+`tools.js` — nothing else changes.
 
 ## Requirements
 
@@ -51,12 +72,17 @@ npx serve -l 8000
 Then open <http://localhost:8000>, pick a model, click **Load model**, wait for
 the download, and ask something like:
 
-- `List the stations you know about in TX`
-- `What is the current gage height on the Potomac near Washington?`
+- `Find Sacramento River stations in CA` → then `gage height at that site`
+- `What is the current gage height on the Potomac near Washington?` (state DC or MD)
 - `How much water is flowing in the Mississippi at St. Louis right now?`
+- `How much rain has Fremont, CA had in the last 30 days?`
+- `Are there any flood warnings in TX right now?`
+- `What's the weather in Sutton, WV?`
 
 The dark boxes in the log show the exact tool call and the raw result, so you can
-see what the model decided to do.
+see what the model decided to do. Questions outside these tools (snowpack,
+reservoir storage, historical monthly normals, etc.) are not wired in — the model
+should say so rather than guess.
 
 ## How the tool-calling loop works
 
@@ -65,13 +91,13 @@ There are two paths, picked from the chosen model:
 **Native** (`Hermes-*` only — current WebLLM restricts the `tools` parameter to
 these): `engine.chat.completions.create({ messages, tools, tool_choice: "auto" })`
 returns `message.tool_calls`; the app runs each and appends a `role: "tool"`
-result, then calls again (up to 4 hops).
+result, then calls again (up to 6 hops).
 
 **Prompt** (`Qwen2.5-*`, `Llama-3.2-*`): the tool specs go in the system prompt
 and the model is asked to reply with one JSON object per turn —
 `{"tool":"get_gage_height","arguments":{"siteCode":"01646500"}}` to call a tool,
 `{"tool":"final","answer":"..."}` to answer. The app parses it, runs the tool,
-feeds the result back as a `TOOL_RESULT` message, and loops (up to 5 hops).
+feeds the result back as a `TOOL_RESULT` message, and loops (up to 7 hops).
 
 Either way, to add a capability you add one entry to `toolDefs` and one function
 to `toolImpls` in `tools.js` — nothing else changes.
@@ -80,14 +106,15 @@ to `toolImpls` in `tools.js` — nothing else changes.
 
 | Model | Size | Tool mode | Notes |
 |-------|------|-----------|-------|
-| `Qwen2.5-1.5B-Instruct` | ~1.1 GB | prompt | Fastest; occasional bad args on this flat tool set |
-| `Qwen2.5-3B-Instruct` | ~2 GB | prompt | More reliable |
+| `Qwen2.5-3B-Instruct` | ~2 GB | prompt | Recommended default with this ~9-tool set |
 | `Llama-3.2-3B-Instruct` | ~2 GB | prompt | Similar |
+| `Qwen2.5-1.5B-Instruct` | ~1.1 GB | prompt | Fastest, but invents arguments once there are many tools |
 | `Hermes-2-Pro-Llama-3-8B` | ~5 GB | native | Best structured tool calls, slow to load |
 | `Hermes-3-Llama-3.1-8B` | ~5 GB | native | Same |
 
 Small in-browser models degrade quickly as the number of tools and the nesting of
-arguments grow. Keep the tool surface flat and small.
+arguments grow. With ~9 tools, 1.5B is noticeably worse than 3B; if you can
+afford the download, the Hermes 8B models in native mode are the most reliable.
 
 ## Push it to GitHub
 

@@ -29,10 +29,12 @@ let history = [];
 // --- system prompts -------------------------------------------------------------
 
 const NATIVE_SYSTEM =
-  "You are a hydrology assistant with tools for USGS streamgage data. " +
-  "When the user asks about water level, gage height, streamflow, or which stations exist, " +
-  "call the appropriate tool. If you need a site code you do not know, call list_stations first. " +
-  "After a tool returns, reply in one or two plain sentences and state the value, its unit, and the observation time.";
+  "You are a hydrology assistant. Use the tools to answer questions about rivers, water levels, " +
+  "streamflow, water temperature, rainfall, current weather, flood alerts, and river forecasts. " +
+  "For USGS gage/flow/temperature tools you need an 8-digit site code — if you do not have one, call " +
+  "search_stations with the US state first. For rainfall use get_precipitation; for flood watches use " +
+  "get_flood_alerts. If a tool returns an 'error' field, tell the user that data source is unavailable " +
+  "rather than guessing. After tools return, answer in one or two plain sentences with the value, unit, and time.";
 
 function toolListText() {
   return toolDefs
@@ -47,14 +49,19 @@ function toolListText() {
 }
 
 const PROMPT_SYSTEM =
-  "You are a hydrology assistant. You can call tools to get USGS streamgage data.\n\n" +
-  "Available tools:\n" +
+  "You are a hydrology assistant. You answer questions about rivers, water levels, streamflow, water " +
+  "temperature, rainfall, current weather, flood alerts, and river forecasts by calling tools.\n\n" +
+  "Available tools (call with the exact name and only the listed arguments):\n" +
   toolListText() +
-  "\n\nOn each turn, reply with ONE JSON object and nothing else — no prose, no code fences.\n" +
+  "\n\nOn each turn, reply with ONE JSON object and nothing else — no prose, no code fences, no extra keys.\n" +
   'To call a tool: {"tool":"get_gage_height","arguments":{"siteCode":"01646500"}}\n' +
-  'To answer the user: {"tool":"final","answer":"..."}\n' +
-  "If you need a site code you do not know, call list_stations first.\n" +
-  'When a tool result is given to you, respond with {"tool":"final","answer":"..."} stating the value, its unit, and the observation time.';
+  'To answer the user: {"tool":"final","answer":"..."}\n\n' +
+  "Rules:\n" +
+  "- USGS gage/flow/temperature tools need an 8-digit siteCode. If you do not have one, call " +
+  "search_stations with the state first.\n" +
+  "- For rainfall use get_precipitation. For flood watches use get_flood_alerts.\n" +
+  '- If a tool result has an "error" key, do not retry blindly — answer that the data source is unavailable.\n' +
+  '- Once you have the answer, reply with {"tool":"final","answer":"..."} stating the value, unit, and time.';
 
 function resetHistory() {
   history = [{ role: "system", content: toolMode === "native" ? NATIVE_SYSTEM : PROMPT_SYSTEM }];
@@ -145,7 +152,7 @@ async function runTurnNative(bubble) {
   });
   let msg = reply.choices[0].message;
 
-  for (let hop = 0; hop < 4 && msg.tool_calls?.length; hop++) {
+  for (let hop = 0; hop < 6 && msg.tool_calls?.length; hop++) {
     history.push(msg);
     for (const call of msg.tool_calls) {
       const name = call.function.name;
@@ -173,7 +180,7 @@ async function runTurnNative(bubble) {
 
 // Prompt path: the model replies with a JSON action object each turn.
 async function runTurnPrompt(bubble) {
-  for (let hop = 0; hop < 5; hop++) {
+  for (let hop = 0; hop < 7; hop++) {
     const reply = await engine.chat.completions.create({ messages: history, temperature: 0 });
     const content = reply.choices[0].message.content ?? "";
     const action = extractJson(content);
