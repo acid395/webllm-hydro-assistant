@@ -9,6 +9,7 @@
 
 import * as webllm from "https://esm.run/@mlc-ai/web-llm";
 import { toolDefs, toolImpls } from "./tools.js";
+import { renderChart } from "./charts.js";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -21,6 +22,25 @@ const NATIVE_TOOL_MODELS = new Set([
   "Hermes-2-Pro-Llama-3-8B-q4f16_1-MLC",
   "Hermes-3-Llama-3.1-8B-q4f16_1-MLC",
 ]);
+
+// Capping generation length keeps each round-trip fast: the JSON action /
+// tool-call round never needs more than this, and answers are instructed to
+// stay to a sentence or two.
+const MAX_TOKENS = 400;
+
+// Friendly copy for the "thinking" status line and the tool-result card,
+// so the user sees plain English instead of raw function names.
+const TOOL_LABEL = {
+  geocode_place: "Looking up location",
+  search_stations: "Searching stations",
+  get_gage_height: "Checking gage height",
+  get_streamflow: "Checking streamflow",
+  get_water_temperature: "Checking water temperature",
+  get_precipitation: "Checking rainfall",
+  get_weather: "Checking weather",
+  get_flood_alerts: "Checking flood alerts",
+  get_river_discharge_forecast: "Checking river forecast",
+};
 
 let engine = null;
 let toolMode = "prompt"; // set on load
@@ -67,7 +87,7 @@ function resetHistory() {
   history = [{ role: "system", content: toolMode === "native" ? NATIVE_SYSTEM : PROMPT_SYSTEM }];
 }
 
-// --- ui helpers ---------------------------------------------------------------
+// --- chat bubbles ---------------------------------------------------------------
 
 function addBubble(role, text) {
   const div = document.createElement("div");
@@ -78,12 +98,101 @@ function addBubble(role, text) {
   return div;
 }
 
-function logToolCall(name, args, result) {
+// A "Thinking…" placeholder whose label can be updated turn-by-turn
+// (e.g. "Checking gage height…") instead of dumping raw tool-call JSON.
+function addPendingBubble() {
   const div = document.createElement("div");
-  div.className = "bubble tool";
-  div.textContent = `[tool] ${name}(${JSON.stringify(args)}) -> ${JSON.stringify(result)}`;
+  div.className = "bubble assistant pending";
+  const label = document.createElement("span");
+  label.className = "pending-label";
+  label.textContent = "Thinking";
+  const dots = document.createElement("span");
+  dots.className = "dots";
+  for (let i = 0; i < 3; i++) dots.appendChild(document.createElement("span")).textContent = ".";
+  div.append(label, dots);
   logEl.appendChild(div);
   logEl.scrollTop = logEl.scrollHeight;
+  return div;
+}
+
+function setPendingLabel(bubble, text) {
+  const label = bubble.querySelector(".pending-label");
+  if (label) label.textContent = text;
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function finalizeBubble(bubble, text) {
+  bubble.classList.remove("pending");
+  bubble.textContent = text;
+}
+
+// A compact card for a finished tool call: one plain-English summary line, a
+// chart when the tool returned one, and the raw JSON tucked behind a toggle
+// rather than always on screen.
+function renderToolCard(name, args, result) {
+  const card = document.createElement("div");
+  card.className = "tool-card";
+
+  const summary = document.createElement("div");
+  summary.className = "tool-summary";
+  const icon = document.createElement("span");
+  icon.textContent = result?.error ? "⚠️" : "✅";
+  const text = document.createElement("span");
+  text.textContent = summarizeResult(name, result);
+  summary.append(icon, text);
+  card.appendChild(summary);
+
+  const chart = result?._chart ? renderChart(result._chart) : null;
+  if (chart) card.appendChild(chart);
+
+  const details = document.createElement("details");
+  const detailsSummary = document.createElement("summary");
+  detailsSummary.textContent = "raw data";
+  const pre = document.createElement("pre");
+  pre.textContent = JSON.stringify({ tool: name, args, result }, null, 2);
+  details.append(detailsSummary, pre);
+  card.appendChild(details);
+
+  logEl.appendChild(card);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function summarizeResult(name, result) {
+  try {
+    if (result?.error) return `${TOOL_LABEL[name] || name} — ${result.error}`;
+    switch (name) {
+      case "search_stations":
+        return `Found ${result.count} station${result.count === 1 ? "" : "s"} in ${result.state}` +
+          (result.query ? ` matching "${result.query}"` : "");
+      case "get_gage_height":
+      case "get_streamflow":
+      case "get_water_temperature":
+        return `${result.siteName}: ${result.value} ${result.unit} (${new Date(result.observedAt).toLocaleString()})`;
+      case "geocode_place":
+        return `${result.name} — ${result.lat.toFixed(3)}, ${result.lon.toFixed(3)}`;
+      case "get_precipitation":
+        return `${result.place}: ${result.totalPrecipitation.value} ${result.totalPrecipitation.unit} over ${result.periodDays} days`;
+      case "get_weather":
+        return `${result.place}: ${result.temperature.value}${result.temperature.unit}, wind ${result.windSpeed.value} ${result.windSpeed.unit}`;
+      case "get_flood_alerts":
+        return `${result.state}: ${result.count} active flood alert${result.count === 1 ? "" : "s"}`;
+      case "get_river_discharge_forecast":
+        return `${result.place}: ${result.latest.value} ${result.unit} now, ${result.trend}`;
+      default:
+        return `${TOOL_LABEL[name] || name} — done`;
+    }
+  } catch {
+    return `${TOOL_LABEL[name] || name} — done`;
+  }
+}
+
+// Strip UI-only fields (prefixed "_", e.g. chart data) before a tool result
+// goes back into the conversation — keeps the model's context small and fast.
+function toModelJson(result) {
+  if (!result || typeof result !== "object") return JSON.stringify(result);
+  const clean = {};
+  for (const [k, v] of Object.entries(result)) if (!k.startsWith("_")) clean[k] = v;
+  return JSON.stringify(clean);
 }
 
 async function runTool(name, args) {
@@ -134,12 +243,12 @@ $("composer").addEventListener("submit", async (ev) => {
   addBubble("user", text);
   history.push({ role: "user", content: text });
 
-  const bubble = addBubble("assistant", "…");
+  const bubble = addPendingBubble();
   try {
     if (toolMode === "native") await runTurnNative(bubble);
     else await runTurnPrompt(bubble);
   } catch (e) {
-    bubble.textContent = `Error: ${e.message}`;
+    finalizeBubble(bubble, `Error: ${e.message}`);
   }
 });
 
@@ -149,6 +258,7 @@ async function runTurnNative(bubble) {
     messages: history,
     tools: toolDefs,
     tool_choice: "auto",
+    max_tokens: MAX_TOKENS,
   });
   let msg = reply.choices[0].message;
 
@@ -160,28 +270,33 @@ async function runTurnNative(bubble) {
       try {
         args = JSON.parse(call.function.arguments || "{}");
       } catch {}
-      bubble.textContent = `calling ${name}(${JSON.stringify(args)}) …`;
+      setPendingLabel(bubble, `${TOOL_LABEL[name] || name}…`);
       const result = await runTool(name, args);
-      logToolCall(name, args, result);
-      history.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
+      renderToolCard(name, args, result);
+      history.push({ role: "tool", tool_call_id: call.id, content: toModelJson(result) });
     }
     reply = await engine.chat.completions.create({
       messages: history,
       tools: toolDefs,
       tool_choice: "auto",
+      max_tokens: MAX_TOKENS,
     });
     msg = reply.choices[0].message;
   }
 
   const answer = (msg.content ?? "").trim();
   history.push({ role: "assistant", content: answer });
-  bubble.textContent = answer || "(no answer)";
+  finalizeBubble(bubble, answer || "(no answer)");
 }
 
 // Prompt path: the model replies with a JSON action object each turn.
 async function runTurnPrompt(bubble) {
   for (let hop = 0; hop < 7; hop++) {
-    const reply = await engine.chat.completions.create({ messages: history, temperature: 0 });
+    const reply = await engine.chat.completions.create({
+      messages: history,
+      temperature: 0,
+      max_tokens: MAX_TOKENS,
+    });
     const content = reply.choices[0].message.content ?? "";
     const action = extractJson(content);
 
@@ -189,25 +304,25 @@ async function runTurnPrompt(bubble) {
     if (!action || action.tool == null || action.tool === "final") {
       const answer = (action?.answer ?? action?.response ?? content).toString().trim();
       history.push({ role: "assistant", content: answer });
-      bubble.textContent = answer || "(no answer)";
+      finalizeBubble(bubble, answer || "(no answer)");
       return;
     }
 
     const name = action.tool;
     const args = action.arguments ?? action.args ?? {};
     history.push({ role: "assistant", content: JSON.stringify(action) });
-    bubble.textContent = `calling ${name}(${JSON.stringify(args)}) …`;
+    setPendingLabel(bubble, `${TOOL_LABEL[name] || name}…`);
 
     const result = await runTool(name, args);
-    logToolCall(name, args, result);
+    renderToolCard(name, args, result);
     history.push({
       role: "user",
       content:
-        `TOOL_RESULT ${name}: ${JSON.stringify(result)}\n\n` +
+        `TOOL_RESULT ${name}: ${toModelJson(result)}\n\n` +
         'Reply with the next JSON action, or {"tool":"final","answer":"..."} to answer the user.',
     });
   }
-  bubble.textContent = "(stopped after too many steps)";
+  finalizeBubble(bubble, "(stopped after too many steps)");
 }
 
 // Pull the first balanced {...} object out of a string, tolerating code fences.

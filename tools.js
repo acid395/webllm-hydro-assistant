@@ -352,6 +352,13 @@ export const toolImpls = {
         periodDays: times.length,
         totalPrecipitation: { value: num(total.toFixed(1)), unit },
         wettestDay: wi >= 0 ? { date: times[wi], amount: { value: num(wm.toFixed(1)), unit } } : null,
+        // UI-only: stripped before this result is sent back to the model (see app.js toModelJson).
+        _chart: {
+          type: "bar",
+          title: `Daily precipitation — ${g.name}`,
+          unit,
+          points: times.map((d, i) => ({ label: d, value: vals[i] ?? 0 })),
+        },
       };
     } catch (e) {
       return { error: e.message };
@@ -431,7 +438,24 @@ export const toolImpls = {
       let peak = latest;
       for (const f of forecast) if (num(f.value) > num(peak.value)) peak = f;
 
-      return { place: g.name, unit, latest, trend, forecastPeak: peak, forecast };
+      return {
+        place: g.name,
+        unit,
+        latest,
+        trend,
+        forecastPeak: peak,
+        forecast,
+        // UI-only: stripped before this result is sent back to the model.
+        _chart: {
+          type: "line",
+          title: `River discharge — ${g.name}`,
+          unit,
+          points: [
+            { label: latest.date, value: latest.value, kind: "observed" },
+            ...forecast.map((f) => ({ label: f.date, value: f.value, kind: "forecast" })),
+          ],
+        },
+      };
     } catch (e) {
       return { error: e.message };
     }

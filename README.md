@@ -14,8 +14,9 @@ This is a starting point for the larger idea of a browser agent for
 | File | Purpose |
 |------|---------|
 | `index.html` | UI: model picker, load button, chat log |
-| `app.js` | Loads the WebLLM engine, runs the user → tool → answer loop |
+| `app.js` | Loads the WebLLM engine, runs the user → tool → answer loop, renders tool-result cards |
 | `tools.js` | Tool schemas + implementations (real API calls, graceful fallbacks) |
+| `charts.js` | Small dependency-free inline-SVG bar/line charts with hover tooltips |
 | `styles.css` | Styling |
 
 No bundler, no `npm install`. WebLLM is loaded from a CDN (`esm.run`); model
@@ -80,10 +81,28 @@ the download, and ask something like:
 - `Is the river at St. Louis, MO rising or falling this week?`
 - `What's the weather in Sutton, WV?`
 
-The dark boxes in the log show the exact tool call and the raw result, so you can
-see what the model decided to do. Questions outside these tools (snowpack,
-reservoir storage, historical monthly normals, etc.) are not wired in — the model
-should say so rather than guess.
+Each tool call shows up as a small card: a plain-English summary line, a chart
+when the data is a time series (daily rainfall, the discharge forecast), and the
+raw JSON tucked behind a "raw data" toggle rather than dumped into the chat.
+Questions outside these tools (snowpack, reservoir storage, historical monthly
+normals, etc.) are not wired in — the model should say so rather than guess.
+
+## UI & performance notes
+
+- **"Thinking…" replaces the raw tool dump.** While a turn is in flight the
+  status line updates with what's happening ("Checking gage height…"); the old
+  always-visible `[tool] name(args) -> {json}` block is gone. Full request/response
+  JSON is still available per call via the card's "raw data" toggle.
+- **Charts are for people, not the model.** `get_precipitation` and
+  `get_river_discharge_forecast` attach a `_chart` field to their result with the
+  series data. `app.js` strips any `_`-prefixed field before the result goes back
+  into the conversation (`toModelJson`), so the chart data never inflates what the
+  small model has to read — it only sees the compact summary fields.
+- **`max_tokens` is capped** (400) on every completion call. Tool-selection JSON
+  and the 1–2 sentence answers never need more, and capping avoids a model
+  rambling or looping, which is the main source of a slow-feeling turn — actual
+  model *load* time is dominated by the weight download and isn't something the
+  app can speed up.
 
 ## How the tool-calling loop works
 
