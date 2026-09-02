@@ -353,7 +353,24 @@ async function runTurnPrompt(bubble) {
     const content = reply.choices[0].message.content ?? "";
     const action = extractJson(content);
 
-    // No parseable action, or an explicit final answer -> we're done.
+    // Invalid JSON that was clearly *attempting* to be a tool call (starts
+    // with { or [ but failed to parse — e.g. a stray duplicated key) must
+    // not fall through to "show it as the answer": that would put broken
+    // JSON like {"tool":"tool":"get_precipitation",...} in the chat as if it
+    // were prose. Give the model one corrective turn instead.
+    if (!action && /^\s*[{[]/.test(content)) {
+      history.push({ role: "assistant", content });
+      history.push({
+        role: "user",
+        content:
+          "That reply was not valid JSON and could not be parsed. Reply again with exactly ONE valid JSON " +
+          'object and nothing else: {"tool":"<name>","arguments":{...}} to call a tool, or ' +
+          '{"tool":"final","answer":"..."} to answer.',
+      });
+      continue;
+    }
+
+    // No parseable action (genuine plain-text reply), or an explicit final answer -> we're done.
     if (!action || action.tool == null || action.tool === "final") {
       const answer = (action?.answer ?? action?.response ?? content).toString().trim();
       history.push({ role: "assistant", content: answer });
