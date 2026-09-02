@@ -212,12 +212,49 @@ const US_STATE_CENTROIDS = {
   wisconsin: [43.7844, -88.7879], wyoming: [43.076, -107.2903], "district of columbia": [38.9072, -77.0369],
 };
 
+function levenshtein(a, b) {
+  const m = a.length,
+    n = b.length;
+  const dp = Array.from({ length: m + 1 }, (_, i) => [i, ...new Array(n).fill(0)]);
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+    }
+  }
+  return dp[m][n];
+}
+
+// A model occasionally typos a state name ("Lousiana", "Conneticut"). Fall
+// back to the closest state by edit distance rather than failing outright —
+// bounded by a length-scaled threshold so short names (Ohio/Iowa) don't
+// collide on a distance that would be fine for a longer name.
+function fuzzyStateMatch(text) {
+  if (US_STATE_CENTROIDS[text]) return text;
+  let best = null,
+    bestDist = Infinity;
+  for (const name of Object.keys(US_STATE_CENTROIDS)) {
+    const d = levenshtein(text, name);
+    if (d < bestDist) {
+      bestDist = d;
+      best = name;
+    }
+  }
+  if (!best) return null;
+  const threshold = best.length >= 10 ? 3 : best.length >= 6 ? 2 : 1;
+  return bestDist <= threshold ? best : null;
+}
+
+const titleCase = (s) => s.replace(/\b\w/g, (c) => c.toUpperCase());
+
 async function geocode(place) {
-  // Strip a trailing ", XX" / ", USA" and see if what's left is a bare state name.
+  // Strip a trailing ", XX" / ", USA" and see if what's left is a (possibly
+  // misspelled) bare state name.
   const firstSegment = String(place || "").split(",")[0].trim().toLowerCase();
-  if (US_STATE_CENTROIDS[firstSegment]) {
-    const [lat, lon] = US_STATE_CENTROIDS[firstSegment];
-    return { name: `${firstSegment.replace(/\b\w/g, (c) => c.toUpperCase())}, US`, lat, lon, timezone: "auto" };
+  const stateMatch = fuzzyStateMatch(firstSegment);
+  if (stateMatch) {
+    const [lat, lon] = US_STATE_CENTROIDS[stateMatch];
+    return { name: `${titleCase(stateMatch)}, US`, lat, lon, timezone: "auto" };
   }
 
   const url =
