@@ -57,10 +57,10 @@ To add another tool, add one entry to `toolDefs` and one function to
 - **Desktop Chrome or Edge** (WebGPU). Check `chrome://gpu` — "WebGPU" should say
   *Enabled*. Firefox/Safari support is partial and not reliable for this yet.
 - A discrete GPU or a recent integrated GPU. The 1.5B model needs ~1.5 GB of free
-  VRAM/RAM; the 8B model needs ~6 GB.
+  VRAM/RAM, the 3B models ~2.5 GB, and the 8B models ~6 GB.
 - First model load downloads 1–5 GB. It is cached afterward (Cache Storage), so
   later loads take seconds.
-- Must be served over `http://localhost` or `https://` — **not** `file://**.
+- Must be served over `http://localhost` or `https://` — **not** `file://`.
 
 ## Run it locally
 
@@ -144,34 +144,9 @@ Small in-browser models degrade quickly as the number of tools and the nesting o
 arguments grow. With ~9 tools, 1.5B is noticeably worse than 3B; if you can
 afford the download, the Hermes 8B models in native mode are the most reliable.
 
-## Push it to GitHub
+## Deploy
 
-```bash
-cd webllm-hydro-assistant
-
-# if not already a repo
-git init
-git add -A
-git commit -m "WebLLM hydro assistant: in-browser LLM with USGS tool calling"
-git branch -M main
-```
-
-Create the remote and push. With the GitHub CLI:
-
-```bash
-gh repo create webllm-hydro-assistant --public --source=. --remote=origin --push
-```
-
-Or manually: create an empty repo on github.com (no README), then:
-
-```bash
-git remote add origin https://github.com/<you>/webllm-hydro-assistant.git
-git push -u origin main
-```
-
-### Host it on GitHub Pages (optional)
-
-The app is fully static, so Pages can serve it:
+The app is fully static — no build, no server — so GitHub Pages can serve it directly:
 
 1. Repo **Settings → Pages**.
 2. **Source: Deploy from a branch**, **Branch: `main` / `/ (root)`**, Save.
@@ -198,5 +173,10 @@ hydroinformatics site for data instead of clicking through its navigation.
 
 ## License
 
-MIT — see `LICENSE`. Uses [WebLLM](https://github.com/mlc-ai/web-llm) (Apache-2.0)
-and public USGS data (public domain).
+Code is MIT — see `LICENSE`. It runs [WebLLM](https://github.com/mlc-ai/web-llm)
+(Apache-2.0) and pulls data from:
+
+- **USGS Water Services / NWS `api.weather.gov`** — U.S. government data, public domain.
+- **[Open-Meteo](https://open-meteo.com/)** — [CC BY 4.0](https://open-meteo.com/en/license),
+  attribution required. This README is that attribution: data by Open-Meteo.com,
+  used under CC BY 4.0.
