@@ -1,8 +1,8 @@
 # WebLLM Hydro Assistant
 
 A browser-only hydrology chat assistant. It runs a language model entirely on
-your GPU via [WebLLM](https://github.com/mlc-ai/web-llm) — no server, no API
-key — and gives it tool calling over live USGS, NWS, and Open-Meteo data. Ask
+your GPU via [WebLLM](https://github.com/mlc-ai/web-llm), no server, no API
+key, and gives it tool calling over live USGS, NWS, and Open-Meteo data. Ask
 about river levels, streamflow, rainfall, or flood alerts in plain English and
 it fetches the real numbers.
 
